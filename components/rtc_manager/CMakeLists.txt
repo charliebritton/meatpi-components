@@ -4,6 +4,7 @@ idf_component_register(
          "rtc_manager_events.c"
          "rtc_manager_time.c"
          "rtc_manager_clock.c"
+         "rtc_manager_gps.c"
          "rtc_manager_rx8130.c"
          "rtc_manager_http.c"
          "rtc_manager_cli.c"

@@ -86,6 +86,62 @@ void rtcm_clock_state(const rtcm_clock_t *c, rtc_clock_state_t *out);
 int rtcm_clock_steps_since(const rtcm_clock_t *c, uint32_t since,
                            rtc_clock_step_t *out, int cap);
 
+/* ---- pure GNSS time guard (rtc_manager_gps.c, 2026-12-28) ------------------
+   When may a GNSS fix's UTC step the system clock? Only a time offered by
+   RTCM_GPS_MIN_FIXES fixes in a row (an offer more than RTCM_GPS_MAX_GAP_MS
+   after the one before starts a new run). A clock that was never set this
+   boot is stepped at once. A set clock is left alone while it agrees within
+   RTCM_GPS_TOLERANCE_MS, and corrected only once the receiver has held its
+   fix for RTCM_GPS_SETTLE_MS: a receiver that starts cold (no backup
+   battery, a u-blox 7 dongle) reports UTC with the leap seconds of its
+   firmware until it has received the GPS UTC parameters, which are sent
+   every 12.5 minutes, so its first minutes may be a second or two out.
+   Two GNSS steps are RTCM_GPS_HOLDOFF_MS apart at least, so a receiver
+   that disagrees with SNTP cannot step the clock back and forth. */
+
+#define RTCM_GPS_MIN_FIXES    3
+#define RTCM_GPS_MAX_GAP_MS   3000
+#define RTCM_GPS_TOLERANCE_MS 2000
+#define RTCM_GPS_SETTLE_MS    (15 * 60 * 1000)
+#define RTCM_GPS_HOLDOFF_MS   (10 * 60 * 1000)
+#define RTCM_GPS_MIN_MS       1577836800000LL /* 2020-01-01T00:00:00Z */
+#define RTCM_GPS_MAX_MS       4102444799999LL /* 2099-12-31T23:59:59Z */
+
+typedef enum
+{
+    RTCM_GPS_WAIT = 0,  /* not (yet) trusted: too few fixes, hold, holdoff */
+    RTCM_GPS_AGREE,     /* the clock is within the tolerance: leave it     */
+    RTCM_GPS_STEP,      /* set the clock from this time                    */
+    RTCM_GPS_REJECT,    /* outside 2020..2099: not a time at all           */
+} rtcm_gps_verdict_t;
+
+typedef struct
+{
+    uint32_t run;           /* fixes in the current run                  */
+    int64_t  run_mono_ms;   /* the run's first fix                       */
+    int64_t  last_mono_ms;  /* the latest offer (have_last)              */
+    bool     have_last;
+    bool     stepped;       /* a GNSS step this boot (step_mono_ms)      */
+    int64_t  step_mono_ms;
+    bool     have_drift;
+    int64_t  drift_ms;      /* gps - wall at the latest plausible offer  */
+    uint32_t fixes;         /* plausible offers this boot                */
+    uint32_t steps;         /* GNSS steps this boot                      */
+} rtcm_gps_t;
+
+void rtcm_gps_init(rtcm_gps_t *g);
+
+/** Judge one offer: @p gps_ms the fix's UTC, @p wall_ms the system clock
+ *  and @p mono_ms the monotonic clock as the offer arrived, @p clock_valid
+ *  whether the system clock was set this boot. Updates the run and the
+ *  drift; the caller reports a step it took with rtcm_gps_stepped(). */
+rtcm_gps_verdict_t rtcm_gps_judge(rtcm_gps_t *g, int64_t gps_ms,
+                                  int64_t wall_ms, int64_t mono_ms,
+                                  bool clock_valid);
+
+/** The clock was stepped from the offer judged at @p mono_ms. */
+void rtcm_gps_stepped(rtcm_gps_t *g, int64_t mono_ms);
+
 /* ---- RX8130 chip layer (rtc_manager_rx8130.c) ------------------------------- */
 
 esp_err_t rtc_rx8130_init(void);     /* attach + control-register bring-up */
@@ -102,6 +158,7 @@ typedef struct
     char     ntp_server[64];
     char     ntp_server2[64];   /* fallback; "" = none                   */
     uint32_t sync_interval_h;
+    bool     gps;               /* v2: GNSS time may set the clock       */
 } rtcm_config_t;
 
 /** Register the "rtc_manager" descriptor with settings_manager. */

@@ -27,10 +27,10 @@
  *        model). Settings live in rtc_manager_settings.c (standard 4.1).
  *
  * Every set of the system clock goes through clock_note_locked(): the
- * boot restore and the manual set write the clock here, lwIP's SNTP
- * writes it itself, and all three are measured the same way (the change
- * of wall - mono, esp_timer being the monotonic reference), counted and
- * published as `time.step`.
+ * boot restore, the manual set and the GNSS time write the clock here,
+ * lwIP's SNTP writes it itself, and all of them are measured the same way
+ * (the change of wall - mono, esp_timer being the monotonic reference),
+ * counted and published as `time.step`.
  */
 #include "rtc_manager.h"
 
@@ -59,6 +59,7 @@ static StaticSemaphore_t s_lock_buf; /* internal: FreeRTOS object */
 static bool s_started;
 static bool s_time_valid;
 static rtcm_clock_t s_clock EXT_RAM_BSS_ATTR; /* the step bookkeeping, under s_lock */
+static rtcm_gps_t s_gps EXT_RAM_BSS_ATTR;     /* the GNSS time guard, under s_lock */
 
 static time_t s_last_sync;              /* epoch of the last SNTP sync */
 static SemaphoreHandle_t s_sntp_lock;   /* task vs /api/rtc/sync       */
@@ -247,6 +248,7 @@ esp_err_t rtc_manager_init(void)
      * system clock, a power-on reads 1970 + uptime; the first set of this
      * boot is measured against it */
     rtcm_clock_init(&s_clock, wall_ms_now(), mono_ms_now());
+    rtcm_gps_init(&s_gps);
 
     rtcm_events_register();
     return rtcm_settings_register();
@@ -476,9 +478,97 @@ int rtc_manager_steps_since(uint32_t since, rtc_clock_step_t *out, int cap)
 
 const char *rtc_manager_source_name(uint8_t source)
 {
-    static const char *const NAMES[] = { "none", "rtc", "sntp", "manual" };
+    static const char *const NAMES[] =
+        { "none", "rtc", "sntp", "manual", "gps" };
 
     return (source < sizeof(NAMES) / sizeof(NAMES[0])) ? NAMES[source] : "?";
+}
+
+/* ---- GNSS time (2026-12-28) --------------------------------------------------
+ * The guard is pure (rtc_manager_gps.c); this is the door. The judge and
+ * the set happen under s_lock, so an SNTP reply cannot slip between the
+ * drift the guard measured and the step. The caller is the USB receiver's
+ * reader task (main wires usb_acm_cli's fix sink here): the RTC write is
+ * the only wait, and it happens only on a step. */
+
+esp_err_t rtc_manager_offer_gps_time(int64_t utc_ms)
+{
+    if (!s_started || !rtcm_settings_config()->gps || s_lock == NULL)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    rtc_clock_step_t step;
+    int64_t mono = mono_ms_now();
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+
+    rtcm_gps_verdict_t v = rtcm_gps_judge(&s_gps, utc_ms, wall_ms_now(), mono,
+                                          s_time_valid);
+
+    if (v != RTCM_GPS_STEP)
+    {
+        xSemaphoreGive(s_lock);
+        return (v == RTCM_GPS_AGREE) ? ESP_OK
+               : (v == RTCM_GPS_REJECT) ? ESP_ERR_INVALID_ARG
+               : ESP_ERR_NOT_FINISHED;
+    }
+
+    struct timeval tv =
+    {
+        .tv_sec = (time_t)(utc_ms / 1000),
+        .tv_usec = (suseconds_t)((utc_ms % 1000) * 1000),
+    };
+
+    settimeofday(&tv, NULL);
+
+    esp_err_t err = write_rtc_from_system();
+
+    /* the system clock moved whether or not the chip took it */
+    clock_note_locked(RTC_CLOCK_SRC_GPS, &step);
+    rtcm_gps_stepped(&s_gps, mono);
+    xSemaphoreGive(s_lock);
+    clock_announce(&step);
+
+    char stamp[24];
+
+    rtc_manager_now_iso8601(stamp, sizeof(stamp));
+
+    if (err == ESP_OK)
+    {
+        ESP_LOGI(TAG, "time set from GPS (%s), RTC updated: the clock moved "
+                 "%+lld ms", stamp, (long long)step.delta_ms);
+    }
+    else
+    {
+        ESP_LOGW(TAG, "time set from GPS (%s) but the RTC write failed: %s",
+                 stamp, esp_err_to_name(err));
+    }
+
+    return ESP_OK;
+}
+
+void rtc_manager_gps_state(rtc_gps_time_state_t *out)
+{
+    if (out == NULL)
+    {
+        return;
+    }
+
+    memset(out, 0, sizeof(*out));
+
+    if (s_lock == NULL)
+    {
+        return;
+    }
+
+    out->enabled = rtcm_settings_config()->gps;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    out->fixes = s_gps.fixes;
+    out->steps = s_gps.steps;
+    out->have_drift = s_gps.have_drift;
+    out->drift_ms = s_gps.drift_ms;
+    xSemaphoreGive(s_lock);
 }
 
 esp_err_t rtc_manager_sync_now(void)

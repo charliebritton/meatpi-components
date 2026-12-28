@@ -43,6 +43,9 @@ static const settings_field_t FIELDS[] =
     SETTINGS_STR("ntp_server2", 63, ""), /* fallback; "" = none         */
     SETTINGS_INT("sync_interval_h", 1, 168, 24),
     SETTINGS_BOOL("cli", true),
+    /* v2 (2026-12-28): a GNSS receiver's UTC may set the clock (the
+       guard: rtc_manager_private.h, README "GNSS time") */
+    SETTINGS_BOOL("gps", true),
 };
 
 static rtcm_config_t s_config; /* boot-applied settings */
@@ -76,6 +79,7 @@ static esp_err_t on_apply(const cJSON *settings)
     item = cJSON_GetObjectItemCaseSensitive(settings, "sync_interval_h");
     c->sync_interval_h =
         (uint32_t)(cJSON_IsNumber(item) ? item->valueint : 24);
+    c->gps = !cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(settings, "gps"));
 
     /* CLI ownership: settings-gated self-registration (reboot-to-apply) */
     if (!cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(settings, "cli")))
@@ -92,15 +96,27 @@ static esp_err_t on_apply(const cJSON *settings)
     return ESP_OK;
 }
 
+/* v1 -> v2 (2026-12-28) added `gps`: every stored object takes the
+   default (on) through the fill-missing rule. The hook must exist: without
+   it a version bump discards ALL stored settings (settings_manager_boot
+   §2). */
+static esp_err_t on_migrate(uint32_t from_version, cJSON *settings)
+{
+    (void)from_version;
+    (void)settings;
+    return ESP_OK;
+}
+
 esp_err_t rtcm_settings_register(void)
 {
     static const settings_descriptor_t DESC =
     {
         .name = "rtc_manager",
-        .version = 1,
+        .version = 2, /* v2: +gps (fill-missing default true) */
         .fields = FIELDS,
         .field_count = sizeof(FIELDS) / sizeof(FIELDS[0]),
         .on_apply = on_apply,
+        .on_migrate = on_migrate,
     };
 
     return settings_manager_register(&DESC);

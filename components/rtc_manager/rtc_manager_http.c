@@ -48,7 +48,9 @@ static esp_err_t rtc_get_handler(httpd_req_t *req)
     char last_step[112] = "null";
     struct tm t;
     rtc_clock_state_t cs;
-    char body[512];
+    rtc_gps_time_state_t gs;
+    char drift[24] = "null";
+    char body[640];
 
     rtc_manager_now_iso8601(now, sizeof(now));
 
@@ -84,12 +86,22 @@ static esp_err_t rtc_get_handler(httpd_req_t *req)
                  rtc_manager_source_name(cs.last.source), at_iso);
     }
 
+    /* the GNSS time (2026-12-28): what a USB receiver's UTC did */
+    rtc_manager_gps_state(&gs);
+
+    if (gs.have_drift)
+    {
+        snprintf(drift, sizeof(drift), "%lld", (long long)gs.drift_ms);
+    }
+
     snprintf(body, sizeof(body),
              "{\"time\":\"%s\",\"valid\":%s,\"rtc\":%s%s%s,"
              "\"sntp\":{\"enabled\":%s,\"server\":\"%s\","
              "\"last_sync\":%s%s%s},"
              "\"clock\":{\"source\":\"%s\",\"generation\":%lu,"
-             "\"steps_this_boot\":%lu,\"last_step\":%s}}",
+             "\"steps_this_boot\":%lu,\"last_step\":%s},"
+             "\"gps\":{\"enabled\":%s,\"fixes\":%lu,\"steps\":%lu,"
+             "\"drift_ms\":%s}}",
              now, rtc_manager_time_valid() ? "true" : "false",
              (chip[0] != '\0') ? "\"" : "",
              (chip[0] != '\0') ? chip : "null",
@@ -101,7 +113,9 @@ static esp_err_t rtc_get_handler(httpd_req_t *req)
              (last[0] != '\0') ? "\"" : "",
              rtc_manager_source_name(cs.source),
              (unsigned long)cs.generation,
-             (unsigned long)cs.steps_this_boot, last_step);
+             (unsigned long)cs.steps_this_boot, last_step,
+             gs.enabled ? "true" : "false", (unsigned long)gs.fixes,
+             (unsigned long)gs.steps, drift);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
 }

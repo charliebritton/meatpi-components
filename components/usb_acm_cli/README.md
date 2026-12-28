@@ -88,6 +88,13 @@ is on by default (issue #978: a receiver plugged in after setup met a bound
 device nobody read, because the reader sat behind the console switch).
 Who is on the connector (ids, class) is `usb_host_manager`'s `device`.
 
+**The fix's time (2026-12-28).** An RMC carries the UTC time and date of
+its fix; the reader puts them in the fix as `utc_ms` (epoch ms, the
+fraction of the second kept; 0 when the RMC has no date or a short time,
+and always 0 for the ESPNetLink's `gps -p -j`). Main hands a fix with a
+time to `rtc_manager_offer_gps_time()`, which decides whether it sets the
+clock (rtc_manager README, "GNSS time"). Nothing else reads it.
+
 **Never bound: `303A:1001`**, an ESP32-S3's ROM/bootloader USB-Serial-JTAG
 is on the pads for ~1.5 s after a power-on (the ESPNetLink's app detaches
 it before its real `303A:4007` composite device enumerates). CherryUSB's
@@ -119,7 +126,7 @@ heap.
 
 ## Testing
 
-Host suite (`host_test/`, 16 tests): the pure `usb_acm_gps_parse`, the
+Host suite (`host_test/`, 17 tests): the pure `usb_acm_gps_parse`, the
 `gps -p -j` → fix mapping incl. the `"lat"` vs `"cached_lat"` quote
 disambiguation and the "valid:false → not a fix, cached position not
 adopted" rule; the NMEA reader (2026-10-07): GGA then RMC = a fix with
@@ -127,7 +134,8 @@ the merged satellites, altitude and HDOP accuracy, an RMC alone and a GN
 talker, a lost fix (status V) and the sentences that only count (GSV, VTG,
 a GGA without a fix), a flipped byte rejected by the checksum, bytes fed
 seven at a time across sentence boundaries, an over-long line dropped
-whole; and the migration (2026-10-11): a stored `enabled` true and false
+whole, the RMC's time and date as the fix's UTC (2026-12-28: a leap day, a
+fraction of a second, a missing date and a short time); and the migration (2026-10-11): a stored `enabled` true and false
 carried into `console`, a document without the key, a v2 document left
 alone, bad input refused; and the `gps_sources` parse (2026-12-02): the
 default, the car first with spaces around the words, a source left out,

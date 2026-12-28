@@ -51,6 +51,8 @@ typedef struct
     int      satellites;   /**< Satellites used in the fix.                 */
     int      accuracy_m;   /**< Horizontal accuracy estimate, m (HDOP×5).   */
     uint32_t age_ms;       /**< Age of the fix (filled by the cache getter).*/
+    int64_t  utc_ms;       /**< The fix's UTC, epoch ms (2026-12-28: a USB
+                                receiver's RMC time and date); 0 = not known */
 } usb_acm_gps_t;
 
 /**

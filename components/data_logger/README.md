@@ -496,7 +496,8 @@ start, the third a memory fault), so nothing was changed for them:
 Every stamp is **UTC epoch milliseconds from the system clock** at the
 moment the record was taken (`gettimeofday`; file names carry the epoch
 of their open). The system clock is rtc_manager's business (restored from
-the RX8130 at boot, SNTP on every connect, a manual set); the logger's
+the RX8130 at boot, SNTP on every connect, a manual set, a USB GNSS
+receiver's UTC: source `gps` since 2026-12-28); the logger's
 business is what happens to rows when that clock is set or moves:
 
 - **Every record carries the monotonic time it was taken at** beside its

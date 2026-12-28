@@ -92,6 +92,25 @@ static int rtc_summary(void)
                        (unsigned long)cs.generation);
     }
 
+    rtc_gps_time_state_t gs;
+
+    rtc_manager_gps_state(&gs);
+
+    if (!gs.enabled)
+    {
+        cmdline_printf("GPS time:    off\n");
+    }
+    else if (!gs.have_drift)
+    {
+        cmdline_printf("GPS time:    on, no fix with a time this boot\n");
+    }
+    else
+    {
+        cmdline_printf("GPS time:    on, %lu fixes, %lu steps, GPS - clock "
+                       "%+lld ms\n", (unsigned long)gs.fixes,
+                       (unsigned long)gs.steps, (long long)gs.drift_ms);
+    }
+
     cmdline_printf("OK\n");
     return 0;
 }

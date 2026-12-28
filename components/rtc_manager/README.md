@@ -48,11 +48,45 @@ restore then moves it by a second or two).
   for rules.
 - `GET /api/rtc` carries `clock {source, generation, steps_this_boot,
   last_step {delta_ms, source, at}}` (HTTP_API.md 6d); `rtc` prints the
-  same line.
+  same line. The sources: `none` / `rtc` / `sntp` / `manual` / `gps`.
 - `rtc --forget` writes 2000-01-01 into the chip: the next POWER-ON boot
   starts without a clock (the plausibility gate rejects it), the bench's
   drained-caps unit on demand. A software restart keeps the running
   system clock.
+
+## GNSS time (2026-12-28)
+
+A USB GNSS receiver's fix carries UTC (the RMC's time and date,
+usb_acm_cli's `utc_ms`), and a unit on the road has no network for SNTP.
+Main hands every fix with a time to `rtc_manager_offer_gps_time()`; the
+guard (`rtc_manager_gps.c`, pure, host-tested) decides:
+
+- **Only a fix held for 3 fixes in a row** (one more than 3 s after the one
+  before starts the run again), and only a time inside 2020..2099 (a
+  receiver before its first fix, or past a week rollover, says 1980 or
+  1999: rejected, and the run starts again).
+- **A clock never set this boot** (source `none`: no RTC time, no SNTP) is
+  stepped at once, from the third fix.
+- **A set clock** (`rtc`, `sntp`, `manual`, `gps`) is left alone while the
+  receiver agrees within **2 s**. Further out, it is corrected only once
+  the fix has been held for **15 minutes**: a receiver that starts cold
+  (no backup battery, like the common u-blox 7 dongles) reports UTC with
+  the leap-second count of its firmware until it has received the GPS UTC
+  parameters, which are sent every 12.5 minutes, so its first minutes can
+  be a second or two out.
+- **Two GNSS steps are 10 minutes apart at least**, so a receiver that
+  disagrees with SNTP cannot step the clock to and fro.
+
+A step sets the system clock (to the millisecond of the RMC), writes the
+RTC and is recorded like every other set: source `gps` in
+`rtc_manager_clock_state()`, `time.step`, `GET /api/rtc` and the data
+logger's clock journal (`/sd/logs/clock.jsonl`), whose re-basing works
+unchanged. The time is the one the sentence states, taken the moment it
+is read: the receiver's lag from its own fix to the sentence (tens to a
+few hundred ms on a u-blox at 9600 baud) is not corrected, well inside
+the 2 s. `GET /api/rtc` `gps {enabled, fixes, steps, drift_ms}` and the
+`rtc` command show what it did and how far the receiver and the clock are
+apart. The `gps` setting (default on) switches it off.
 
 ## API
 
@@ -69,6 +103,7 @@ restore then moves it by a second or two).
 | `rtc_manager_clock_state(*out)` / `rtc_manager_steps_since(gen, out, cap)` / `rtc_manager_source_name(src)` | The clock's history for consumers (above). |
 | `rtc_manager_sync_now()` | Blocking on-demand SNTP sync (primary + fallback). |
 | `rtc_manager_last_sync()` / `_ntp_server()` / `_sntp_enabled()` | Status getters for transports. |
+| `rtc_manager_offer_gps_time(utc_ms)` / `rtc_manager_gps_state(*out)` | A GNSS fix's UTC as a source of the clock, guarded (above); its counters and latest drift. |
 | `rtc_manager_register_http()` | `GET /api/rtc` (time + validity + chip time + sntp status + the clock block) / `POST /api/rtc {"epoch":N}` / `POST /api/rtc/sync` (on-demand): HTTP_API.md 6d; main wires it. |
 
 ## Decided semantics
@@ -83,7 +118,7 @@ restore then moves it by a second or two).
 - A manual set counts as a step and marks the clock valid even when the
   chip write fails (the system clock moved; the failure is logged at W).
 
-## Settings (`"rtc_manager"`, version 1, field table)
+## Settings (`"rtc_manager"`, version 2, field table)
 
 `cli` (bool, default true): register this component's console command(s) with cmdline_manager on the settings boot apply (reboot-to-apply). Ownership: the component registers its own commands, main wires nothing (2026-07-05).
 
@@ -91,7 +126,9 @@ restore then moves it by a second or two).
 "pool.ntp.org": user-configurable; live-verified against
 time.google.com) · `ntp_server2` (str, "": optional fallback tried
 when the primary fails; live-verified: bad primary → fallback synced) ·
-`sync_interval_h` (1..168, default 24).
+`sync_interval_h` (1..168, default 24) · `gps` (bool, true; v2,
+2026-12-28: a USB GNSS receiver's UTC may set the clock, "GNSS time"
+above; a stored v1 object takes the default).
 
 Legacy `sync_sys_time.c` review (2026-07-04): adopted its explicit
 `TZ=UTC0` pin (no component can skew the UTC-everywhere model), its
@@ -105,16 +142,19 @@ a bogus NTP reply can't poison the clock or the RTC.
 - `rtc_manager_time.c`: PURE BCD/struct-tm codec + plausibility gate +
   the civil-to-epoch conversion (host-tested).
 - `rtc_manager_clock.c`: PURE clock-step bookkeeping (host-tested).
+- `rtc_manager_gps.c`: PURE GNSS time guard (host-tested).
 - `rtc_manager_rx8130.c`: chip layer.
 - `rtc_manager_http.c`, `rtc_manager_cli.c`, `rtc_manager_events.c`,
   `rtc_manager_settings.c`: the surfaces.
 
 ## Testing
 
-- Host: `host_test/` (12 tests: the codec, the fresh-board rejection,
+- Host: `host_test/` (18 tests: the codec, the fresh-board rejection,
   the epoch vectors incl. 2038 and 2099, the step measure from a cold and
   a carried baseline, a zero step, the 8-entry table and the catch-up by
-  generation). `.\test.ps1 host rtc_manager`.
+  generation; the GNSS guard: the run of three, a gap, the 2 s agreement,
+  the 15 minute hold, the 10 minute holdoff, an implausible year).
+  `.\test.ps1 host rtc_manager`.
 - Bench: `tools/testbench/system/log_clock_bench.py` (`.\test.ps1
   logclock`, `LOG CLOCK PASS`): an SNTP actor on the Pi steps the DUT's
   clock while the logger writes; the unsynced boot after `rtc --forget`

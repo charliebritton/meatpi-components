@@ -168,6 +168,36 @@ void test_nmea_rmc_alone_and_other_talker(void)
     TEST_ASSERT_EQUAL_INT(0, g.accuracy_m);
 }
 
+/* the RMC's time and date as the fix's UTC (2026-12-28: the clock's GNSS
+ * source); a fractional second is kept, a missing date or a short time is
+ * "not known" (0) and the position is still a fix */
+void test_nmea_rmc_utc_time(void)
+{
+    usb_acm_nmea_t st;
+    usb_acm_gps_t g;
+
+    usb_acm_nmea_init(&st);
+    TEST_ASSERT_EQUAL_INT(1, usb_acm_nmea_feed_line(&st, NMEA_RMC, &g));
+    TEST_ASSERT_EQUAL_INT64(1791361116000LL, g.utc_ms); /* 2026-10-07T08:18:36Z */
+    TEST_ASSERT_EQUAL_INT(1, usb_acm_nmea_feed_line(&st, NMEA_RMC_GN, &g));
+    TEST_ASSERT_EQUAL_INT64(1791374400000LL, g.utc_ms); /* 12:00:00Z */
+    /* a leap day, a quarter second past the last second of the day, and an
+     * empty course (a van standing still) */
+    TEST_ASSERT_EQUAL_INT(1, usb_acm_nmea_feed_line(&st,
+        "$GPRMC,235959.25,A,5130.0000,N,00007.5000,W,0.00,,290228,,,A*52", &g));
+    TEST_ASSERT_EQUAL_INT64(1835481599250LL, g.utc_ms);
+    TEST_ASSERT_DOUBLE_WITHIN(1e-6, -0.125, g.longitude);
+    /* no date: a fix without a time */
+    TEST_ASSERT_EQUAL_INT(1, usb_acm_nmea_feed_line(&st,
+        "$GPRMC,081836.00,A,2520.6640,S,13102.2140,E,0.65,270.50,,,,A*43", &g));
+    TEST_ASSERT_TRUE(g.valid);
+    TEST_ASSERT_EQUAL_INT64(0, g.utc_ms);
+    /* a time cut short */
+    TEST_ASSERT_EQUAL_INT(1, usb_acm_nmea_feed_line(&st,
+        "$GPRMC,0818,A,2520.6640,S,13102.2140,E,0.65,270.50,071026,,,A*6A", &g));
+    TEST_ASSERT_EQUAL_INT64(0, g.utc_ms);
+}
+
 void test_nmea_lost_fix_and_other_sentences(void)
 {
     usb_acm_nmea_t st;
@@ -461,6 +491,7 @@ void app_main(void)
     RUN_TEST(test_negative_and_zero_heading);
     RUN_TEST(test_nmea_gga_then_rmc_is_a_fix);
     RUN_TEST(test_nmea_rmc_alone_and_other_talker);
+    RUN_TEST(test_nmea_rmc_utc_time);
     RUN_TEST(test_nmea_lost_fix_and_other_sentences);
     RUN_TEST(test_nmea_bad_checksum_is_dropped);
     RUN_TEST(test_nmea_bytes_any_chunking);

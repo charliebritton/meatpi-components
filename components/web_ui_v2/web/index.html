@@ -2171,7 +2171,7 @@ const LABELS={
   batch_ms:"Batch window (ms)",batch_frames:"Frames per batch","mqtt_can.filter":"CAN ID filter","mqtt_can.mask":"CAN ID mask",filter_ext:"Extended CAN IDs",
   /* led / rtc / battery / button / http / cmdline / usb_acm_cli */
   idle_mode:"Idle LED",idle_r:"Idle red",idle_g:"Idle green",idle_b:"Idle blue",
-  sntp:"Sync time from the internet (SNTP)",ntp_server:"NTP server",ntp_server2:"Backup NTP server",sync_interval_h:"Sync interval (h)",
+  sntp:"Sync time from the internet (SNTP)",ntp_server:"NTP server",ntp_server2:"Backup NTP server",sync_interval_h:"Sync interval (h)","rtc_manager.gps":"Set the clock from a USB GPS receiver",
   poll_s:"Poll interval (s)",hold_s:"Hold to reset (s)",auth_enabled:"Require a password",
   "http_server_manager.https":"HTTPS","http_server_manager.plain_http":"Plain http from the home network",
   uart:"UART console","usb_acm_cli.gps":"USB GPS receiver","usb_acm_cli.gps_sources":"GPS sources, in order","usb_acm_cli.console":"ESPNetLink console over USB",
@@ -2280,6 +2280,7 @@ const HELP={
   "http_server_manager.https":"WiCAN also answers at https:// (port 443), encrypted, with a certificate it made for itself. Off: the page and the API are served in clear only.",
   "http_server_manager.plain_http":"What a request in clear from your home network or your VPN gets: an answer as before, or the https address to go to. WiCAN's own Wi-Fi and the USB link are always answered in clear, so a phone in a setup never meets a certificate warning.",
   ntp_server:"Blank = pool.ntp.org.",
+  "rtc_manager.gps":"With a fix, the receiver's time sets the clock when it has not been set since the start, or when it is more than 2 seconds out (after the fix has been held for 15 minutes). For a WiCAN on the road without internet.",
   connect_on:"The broker connection follows this link: it starts when the link comes up and stops when it goes, so WiCAN never keeps retrying a broker it cannot reach. A broker on your home network wants the WiFi station.",
   sntp:"Set the clock from the internet whenever an uplink is available.",
   tx_power_dbm:"Lower values save power and shorten range.",

@@ -73,7 +73,7 @@ void rtcm_events_register(void)
         .source = "time", .name = "step",
         .description = "the system clock was set: {delta_ms} is how far "
                        "it moved (the first set of a boot moves it from "
-                       "1970), {source} rtc, sntp or manual",
+                       "1970), {source} rtc, sntp, manual or gps",
         .keys = STEP_KEYS, .n_keys = 2,
     };
 

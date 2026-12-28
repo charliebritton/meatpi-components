@@ -84,7 +84,8 @@ bool dl_clock_rotates(const dl_clock_step_t *step, bool first_valid)
 const char *dl_clock_source_name(uint8_t source)
 {
     /* rtc_manager's rtc_clock_source_t order */
-    static const char *const NAMES[] = { "none", "rtc", "sntp", "manual" };
+    static const char *const NAMES[] =
+        { "none", "rtc", "sntp", "manual", "gps" };
 
     return (source < sizeof(NAMES) / sizeof(NAMES[0])) ? NAMES[source] : "?";
 }

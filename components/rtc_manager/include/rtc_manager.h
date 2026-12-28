@@ -45,6 +45,13 @@
  * consumer that stamps records (data_logger) can re-base rows it queued
  * before a step and write down what the clock did. rtc_manager_clock_state()
  * and rtc_manager_steps_since() expose it; `time.step` is the event.
+ *
+ * GNSS time (2026-12-28): a USB receiver's fix carries UTC, and a unit on
+ * the road has no network for SNTP. rtc_manager_offer_gps_time() takes
+ * that time and steps both clocks from it, guarded (the README, "GNSS
+ * time"): only from a fix held for a few seconds, at once when the clock
+ * was never set this boot, otherwise only when it is more than 2 s out
+ * and the fix has been held for 15 minutes, and never twice in 10.
  */
 #pragma once
 
@@ -66,6 +73,7 @@ typedef enum
     RTC_CLOCK_SRC_RTC,        /**< the boot restore from the RX8130       */
     RTC_CLOCK_SRC_SNTP,       /**< an SNTP sync (lwIP wrote the clock)    */
     RTC_CLOCK_SRC_MANUAL,     /**< rtc_manager_set_time() / POST /api/rtc */
+    RTC_CLOCK_SRC_GPS,        /**< a GNSS fix's UTC (2026-12-28)          */
 } rtc_clock_source_t;
 
 /** One set of the system clock, measured. */
@@ -129,7 +137,7 @@ esp_err_t rtc_manager_register_cli(void);
 esp_err_t rtc_manager_now_iso8601(char *buf, size_t len);
 
 /** True once the system clock was set from a trusted source this boot
- *  (RTC restore, SNTP, or manual). Mirrors DEV_STATUS_BIT_TIME_SYNCED. */
+ *  (RTC restore, SNTP, manual or GPS). Mirrors DEV_STATUS_BIT_TIME_SYNCED. */
 bool rtc_manager_time_valid(void);
 
 /** The clock's state: validity, the latest source, the generation (bumps
@@ -141,8 +149,37 @@ void rtc_manager_clock_state(rtc_clock_state_t *out);
  *  polls the generation and fetches what it missed. */
 int rtc_manager_steps_since(uint32_t since, rtc_clock_step_t *out, int cap);
 
-/** "none" / "rtc" / "sntp" / "manual". */
+/** "none" / "rtc" / "sntp" / "manual" / "gps". */
 const char *rtc_manager_source_name(uint8_t source);
+
+/** What the GNSS time has done this boot (GET /api/rtc `gps`, `rtc`). */
+typedef struct
+{
+    bool     enabled;     /**< the `gps` setting                           */
+    uint32_t fixes;       /**< plausible times offered this boot           */
+    uint32_t steps;       /**< clock steps taken from them                 */
+    bool     have_drift;  /**< a time was offered (drift_ms is meaningful) */
+    int64_t  drift_ms;    /**< GNSS UTC - system clock at the latest offer */
+} rtc_gps_time_state_t;
+
+/**
+ * Offer the UTC time of a LIVE GNSS fix (epoch ms; usb_acm_cli's RMC,
+ * main wires it), read the moment the sentence arrived. Steps the system
+ * clock and the RTC as source `gps` when the guard allows (header note
+ * above), and records it like every other set (a step, `time.step`).
+ * Call it with every fix: the guard counts the fixes in a row itself.
+ * @return ESP_OK when the time was used (the clock was stepped, or it
+ *         already agreed within 2 s); ESP_ERR_NOT_FINISHED while the guard
+ *         waits (too few fixes in a row, the 15 minute hold, the 10 minute
+ *         gap after a step); ESP_ERR_INVALID_ARG outside 2020..2099;
+ *         ESP_ERR_INVALID_STATE when not started or the `gps` setting is
+ *         off. Any task context (it blocks for the RTC write only when it
+ *         steps).
+ */
+esp_err_t rtc_manager_offer_gps_time(int64_t utc_ms);
+
+/** The GNSS time's counters and its latest drift. Cheap; any task. */
+void rtc_manager_gps_state(rtc_gps_time_state_t *out);
 
 /** Blocking on-demand SNTP sync (primary + fallback server, <= ~32 s
  *  worst case). ESP_ERR_INVALID_STATE when offline/not started;

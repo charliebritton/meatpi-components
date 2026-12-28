@@ -130,6 +130,7 @@ void test_rotation_rule(void)
     TEST_ASSERT_TRUE(dl_clock_rotates(&none, true));
     TEST_ASSERT_EQUAL_STRING("sntp", dl_clock_source_name(2));
     TEST_ASSERT_EQUAL_STRING("none", dl_clock_source_name(0));
+    TEST_ASSERT_EQUAL_STRING("gps", dl_clock_source_name(4));
     TEST_ASSERT_EQUAL_STRING("?", dl_clock_source_name(9));
 }
 

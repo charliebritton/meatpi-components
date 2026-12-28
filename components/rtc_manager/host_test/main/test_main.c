@@ -5,7 +5,9 @@
  *        caps must NOT restore the clock), the civil-to-epoch conversion
  *        the boot restore uses instead of mktime, and the clock-step
  *        bookkeeping (the measured step of every set, the kept table, the
- *        catch-up by generation). Expected: 12 Tests 0 Failures 0 Ignored.
+ *        catch-up by generation) and the GNSS time guard (the run of
+ *        fixes, the tolerance, the hold before a correction, the gap
+ *        between two steps). Expected: 18 Tests 0 Failures 0 Ignored.
  */
 #include <string.h>
 
@@ -258,6 +260,135 @@ static void test_clock_steps_since_on_a_fresh_table(void)
     TEST_ASSERT_EQUAL_INT64(990, out[0].delta_ms);
 }
 
+/* ---- the GNSS time guard ---------------------------------------------------- */
+
+/* one fix a second from @p mono, the receiver's UTC @p drift ms off the wall */
+static rtcm_gps_verdict_t gps_fix(rtcm_gps_t *g, int64_t mono, int64_t drift,
+                                  bool valid)
+{
+    return rtcm_gps_judge(g, WALL_2026 + mono + drift, WALL_2026 + mono, mono,
+                          valid);
+}
+
+static void test_gps_unset_clock_steps_after_a_run_of_three(void)
+{
+    rtcm_gps_t g;
+
+    rtcm_gps_init(&g);
+    /* the clock reads 1970: the receiver is 56 years ahead of it */
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_WAIT,
+                          rtcm_gps_judge(&g, WALL_2026, 5000, 5000, false));
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_WAIT,
+                          rtcm_gps_judge(&g, WALL_2026 + 1000, 6000, 6000, false));
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_STEP,
+                          rtcm_gps_judge(&g, WALL_2026 + 2000, 7000, 7000, false));
+    TEST_ASSERT_TRUE(g.have_drift);
+    TEST_ASSERT_EQUAL_INT64(WALL_2026 + 2000 - 7000, g.drift_ms);
+    rtcm_gps_stepped(&g, 7000);
+    TEST_ASSERT_EQUAL_UINT32(1, g.steps);
+    TEST_ASSERT_EQUAL_UINT32(3, g.fixes);
+    /* the next fix finds the clock on time: nothing more to do */
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_AGREE, gps_fix(&g, 8000, 120, true));
+}
+
+static void test_gps_a_gap_starts_a_new_run(void)
+{
+    rtcm_gps_t g;
+
+    rtcm_gps_init(&g);
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_WAIT, gps_fix(&g, 1000, 0, false));
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_WAIT, gps_fix(&g, 2000, 0, false));
+    /* 3.5 s without a fix (a tunnel): the run begins again */
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_WAIT, gps_fix(&g, 5500, 0, false));
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_WAIT, gps_fix(&g, 6500, 0, false));
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_STEP, gps_fix(&g, 7500, 0, false));
+}
+
+static void test_gps_set_clock_agrees_within_two_seconds(void)
+{
+    rtcm_gps_t g;
+
+    rtcm_gps_init(&g);
+    for (int i = 0; i < 2; i++)
+    {
+        TEST_ASSERT_EQUAL_INT(RTCM_GPS_WAIT, gps_fix(&g, 1000 + i * 1000,
+                                                     -2000, true));
+    }
+    /* exactly 2 s behind or ahead is close enough: no step */
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_AGREE, gps_fix(&g, 3000, -2000, true));
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_AGREE, gps_fix(&g, 4000, 2000, true));
+    TEST_ASSERT_EQUAL_INT64(2000, g.drift_ms);
+    TEST_ASSERT_EQUAL_UINT32(0, g.steps);
+}
+
+static void test_gps_set_clock_is_corrected_after_the_hold(void)
+{
+    rtcm_gps_t g;
+    int64_t mono = 1000;
+
+    rtcm_gps_init(&g);
+    /* the RTC restore left the clock 5 s slow; the receiver started cold,
+     * so its first 15 minutes are not trusted to correct a set clock */
+    while (mono - 1000 < RTCM_GPS_SETTLE_MS)
+    {
+        TEST_ASSERT_EQUAL_INT(RTCM_GPS_WAIT, gps_fix(&g, mono, 5000, true));
+        mono += 1000;
+    }
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_STEP, gps_fix(&g, mono, 5000, true));
+    rtcm_gps_stepped(&g, mono);
+    TEST_ASSERT_EQUAL_INT64(0, g.drift_ms);
+    /* the fix after it agrees */
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_AGREE, gps_fix(&g, mono + 1000, 30, true));
+}
+
+static void test_gps_no_second_step_within_ten_minutes(void)
+{
+    rtcm_gps_t g;
+    int64_t mono = 1000;
+
+    rtcm_gps_init(&g);
+    /* SNTP set the clock; the receiver holds its fix for 20 min, agreeing */
+    for (; mono <= 20 * 60 * 1000; mono += 1000)
+    {
+        TEST_ASSERT_NOT_EQUAL(RTCM_GPS_STEP, gps_fix(&g, mono, 0, true));
+    }
+    /* the clock is moved 5 s away (a bad SNTP answer): GPS corrects it */
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_STEP, gps_fix(&g, mono, 5000, true));
+    rtcm_gps_stepped(&g, mono);
+
+    int64_t stepped_at = mono;
+
+    /* moved away again at once: no second GNSS step for ten minutes */
+    for (mono += 1000; mono < stepped_at + RTCM_GPS_HOLDOFF_MS; mono += 1000)
+    {
+        TEST_ASSERT_EQUAL_INT(RTCM_GPS_WAIT, gps_fix(&g, mono, -3000, true));
+    }
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_STEP, gps_fix(&g, mono, -3000, true));
+    rtcm_gps_stepped(&g, mono);
+    TEST_ASSERT_EQUAL_UINT32(2, g.steps);
+}
+
+static void test_gps_implausible_time_is_rejected(void)
+{
+    rtcm_gps_t g;
+
+    rtcm_gps_init(&g);
+    (void)gps_fix(&g, 1000, 0, false);
+    (void)gps_fix(&g, 2000, 0, false);
+    /* a receiver before its first fix (or after a week rollover) says 1999 */
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_REJECT,
+                          rtcm_gps_judge(&g, 915148800000LL, WALL_2026, 3000,
+                                         false));
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_REJECT,
+                          rtcm_gps_judge(&g, RTCM_GPS_MAX_MS + 1, WALL_2026,
+                                         3500, false));
+    /* it broke the run: three good ones again before a step */
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_WAIT, gps_fix(&g, 4000, 0, false));
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_WAIT, gps_fix(&g, 5000, 0, false));
+    TEST_ASSERT_EQUAL_INT(RTCM_GPS_STEP, gps_fix(&g, 6000, 0, false));
+    TEST_ASSERT_EQUAL_UINT32(5, g.fixes);
+}
+
 void app_main(void)
 {
     UNITY_BEGIN();
@@ -273,5 +404,11 @@ void app_main(void)
     RUN_TEST(test_clock_mono_past_32_bits_is_no_step);
     RUN_TEST(test_clock_table_keeps_the_last_eight);
     RUN_TEST(test_clock_steps_since_on_a_fresh_table);
+    RUN_TEST(test_gps_unset_clock_steps_after_a_run_of_three);
+    RUN_TEST(test_gps_a_gap_starts_a_new_run);
+    RUN_TEST(test_gps_set_clock_agrees_within_two_seconds);
+    RUN_TEST(test_gps_set_clock_is_corrected_after_the_hold);
+    RUN_TEST(test_gps_no_second_step_within_ten_minutes);
+    RUN_TEST(test_gps_implausible_time_is_rejected);
     UNITY_END();
 }

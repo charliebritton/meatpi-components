@@ -69,7 +69,8 @@ bool usb_acm_nmea_is_sentence(const char *line);
 /**
  * Feed one sentence (no CR/LF). Returns 1 and fills @p out when the line is
  * an RMC with status A (a live fix; `satellites`, `altitude_m` and
- * `accuracy_m` come from the last GGA, 0 without one), -1 for an RMC with
+ * `accuracy_m` come from the last GGA, 0 without one; `utc_ms` from the
+ * RMC's own time and date, 0 when either is missing), -1 for an RMC with
  * status V (the receiver lost its fix: the caller invalidates its cache),
  * 0 for anything else (GGA is remembered, other sentences are counted).
  * Checksum failures count and yield 0.
