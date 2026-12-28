@@ -108,6 +108,15 @@ static const settings_field_t FIELDS[] =
     SETTINGS_INT("ble_max_act", 2, 10, 4),
     SETTINGS_INT("ble_acl_tx_bufs", 0, 12, 12),
     SETTINGS_INT("ble_scan_cache", 0, 1000, 100),
+    /* v8 (2026-12-28): two Bluetooth SIG services after FFF0, for a device
+       that reads time or position the standard way (a tracker, a watch, a
+       head unit): `cts` = Current Time (0x1805) from the system clock,
+       `lns` = Location and Navigation (0x1819) from the fix GET /api/gps
+       serves. Off by default: the position is the owner's to share, and
+       either one changes the GATT table a bonded phone cached (they come
+       after FFF0, so no handle of it moves). BLE_API.md 3.3. */
+    SETTINGS_BOOL("cts", false),
+    SETTINGS_BOOL("lns", false),
 };
 
 static blm_config_t s_cfg EXT_RAM_BSS_ATTR;
@@ -175,6 +184,9 @@ static esp_err_t on_apply(const cJSON *settings)
     s_cfg.ram_custom.acl_tx_bufs = (uint8_t)get_int(settings, "ble_acl_tx_bufs", 12);
     s_cfg.ram_custom.scan_cache = (uint16_t)get_int(settings, "ble_scan_cache", 100);
     s_cfg.ram_custom.ble5 = true; /* the mapping keeps the build's; see the header */
+    /* v8: the standard services */
+    s_cfg.cts = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(settings, "cts"));
+    s_cfg.lns = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(settings, "lns"));
 
     if (s_cfg.ram_profile == BLM_RAM_LEAN)
     {
@@ -242,7 +254,10 @@ static esp_err_t on_validate(const cJSON *settings, char *err, size_t err_len)
    (2026-12-05) added `pairing_window_min`: every stored object takes the
    default (5 minutes) through the fill-missing rule, so a device that is
    updated hears a new pairing only in the window from then on; its paired
-   phones connect as before. The hook must
+   phones connect as before. v7 -> v8 (2026-12-28) added `cts` and `lns`:
+   every stored object takes the defaults (off) through the fill-missing
+   rule, so the GATT table of an updated device is the one it had. The hook
+   must
    exist in any case: without it a version bump discards ALL stored
    settings and resets to defaults (settings_manager_boot §2). */
 static esp_err_t on_migrate(uint32_t from_version, cJSON *settings)
@@ -268,7 +283,9 @@ esp_err_t blm_settings_register(void)
     static const settings_descriptor_t DESC =
     {
         .name = "ble_manager",
-        .version = 7, /* v7: +pairing_window_min (the pairing window, fill-
+        .version = 8, /* v8: +cts, +lns (the standard services, fill-
+                         missing default off); v7: +pairing_window_min
+                         (the pairing window, fill-
                          missing default 5); v6: +address, +security_request
                          (4.x parity, fill-missing defaults); v5:
                          +ble_ram_profile and its

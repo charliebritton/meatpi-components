@@ -245,6 +245,20 @@ esp_err_t ble_manager_send(const uint8_t *data, size_t len)
 
 /* ---- status ------------------------------------------------------------------------ */
 
+/* ---- the Location and Navigation service's position (2026-12-28) ---------- */
+
+static volatile ble_manager_location_source_t s_loc_src;
+
+void ble_manager_set_location_source(ble_manager_location_source_t source)
+{
+    s_loc_src = source;
+}
+
+ble_manager_location_source_t blm_core_location_source(void)
+{
+    return s_loc_src;
+}
+
 bool ble_manager_is_enabled(void)
 {
     /* the CONFIGURED truth: stays true while interface_manager holds

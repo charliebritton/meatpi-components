@@ -356,6 +356,7 @@ int blm_gap_event(struct ble_gap_event *event, void *arg)
             s_phy_rx = 0;
             blm_tx_on_link_reset(); /* + wakes an indication waiter */
             blm_svc_reset_rx();
+            blm_gss_on_link_down();
             blm_core_on_disconnect(event->disconnect.reason);
             blm_channel_on_link(BLE_MANAGER_CH_DISCONNECTED);
             blm_adv_start(); /* re-advertise the configured set(s) */
@@ -413,6 +414,9 @@ int blm_gap_event(struct ble_gap_event *event, void *arg)
             blm_channel_on_subscribe(event->subscribe.attr_handle,
                                      event->subscribe.cur_notify,
                                      event->subscribe.cur_indicate);
+            /* Current Time / Location and Speed (2026-12-28) */
+            blm_gss_on_subscribe(event->subscribe.attr_handle,
+                                 event->subscribe.cur_notify);
             break;
 
         case BLE_GAP_EVENT_NOTIFY_TX:
@@ -556,6 +560,7 @@ void blm_gap_link_lost(void)
 {
     s_connected = false;
     s_secured = false;
+    blm_gss_on_link_down();
     blm_tx_on_link_reset();
 }
 

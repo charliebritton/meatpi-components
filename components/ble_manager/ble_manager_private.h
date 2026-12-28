@@ -401,6 +401,9 @@ typedef struct
     uint8_t  adv_mode;         /* v4: BLM_ADV_* advertising set(s)            */
     blm_ram_profile_t ram_profile; /* v5: the Bluetooth memory profile        */
     blm_ram_cfg_t     ram_custom;  /* v5: the custom profile's knobs          */
+    bool     cts;              /* v8: the Current Time service (0x1805)   */
+    bool     lns;              /* v8: the Location and Navigation service
+                                  (0x1819)                                */
 } blm_config_t;
 
 /** Register the "ble_manager" descriptor with settings_manager. */
@@ -498,6 +501,70 @@ int       blm_gap_event(struct ble_gap_event *event, void *arg);
 /** The link is gone without a DISCONNECT event (a host reset, the stack
  *  going down): the link's flags and the TX state follow. */
 void      blm_gap_link_lost(void);
+
+/* ---- the standard services' values (ble_manager_gss.c, pure, 2026-12-28) ------ */
+
+#define BLM_CTS_LEN      10  /* Current Time 0x2A2B: Exact Time 256 + reason */
+#define BLM_LTI_LEN      2   /* Local Time Information 0x2A0F                */
+#define BLM_LNF_LEN      4   /* LN Feature 0x2A6A                            */
+#define BLM_LNS_LS_MAX   17  /* Location and Speed 0x2A67 as sent: flags,
+                                speed, location, elevation, heading (fits
+                                the 20 bytes of the default MTU)            */
+
+#define BLM_CTS_ADJ_MANUAL   0x01 /* Adjust Reason: manual time update       */
+#define BLM_CTS_ADJ_EXTERNAL 0x02 /* external reference time update          */
+#define BLM_CTS_STEP_MS      1000 /* a set of the clock this far is notified */
+
+/* Location and Speed flags (GSS 3.137) */
+#define BLM_LNS_F_SPEED      (1u << 0)
+#define BLM_LNS_F_LOCATION   (1u << 2)
+#define BLM_LNS_F_ELEVATION  (1u << 3)
+#define BLM_LNS_F_HEADING    (1u << 4)
+#define BLM_LNS_POS_SHIFT    7         /* Position Status, bits 7..8        */
+#define BLM_LNS_POS_NONE     0u
+#define BLM_LNS_POS_OK       1u
+/* LN Feature: instantaneous speed, location, elevation, heading, position
+   status (bits 0, 2, 3, 4, 20) */
+#define BLM_LNS_FEATURES     0x0010001Du
+
+/** Current Time from @p epoch_ms (UTC): the date and time fields stay 0
+ *  ("not known") while @p valid is false; @p adjust = Adjust Reason. */
+void   blm_cts_encode(int64_t epoch_ms, bool valid, uint8_t adjust,
+                      uint8_t out[BLM_CTS_LEN]);
+/** Local Time Information: UTC, standard time (the device keeps no zone). */
+void   blm_cts_local_time_info(uint8_t out[BLM_LTI_LEN]);
+void   blm_lns_features(uint8_t out[BLM_LNF_LEN]);
+/** Location and Speed of @p loc (NULL or invalid: the flags alone with
+ *  Position Status "no position"). Returns the length, 2..17. */
+size_t blm_lns_encode(const ble_manager_location_t *loc,
+                      uint8_t out[BLM_LNS_LS_MAX]);
+
+/** When the Current Time is notified: the clock was set (wall - mono moved
+ *  BLM_CTS_STEP_MS or more) or became valid / invalid. */
+typedef struct
+{
+    bool    armed;     /* a baseline was taken (reset at every subscribe) */
+    bool    valid;
+    int64_t offset_ms; /* wall - mono at the last look                    */
+} blm_cts_watch_t;
+
+bool   blm_cts_changed(blm_cts_watch_t *w, bool valid, int64_t wall_ms,
+                       int64_t mono_ms);
+
+/** The position source main wired (ble_manager.c), NULL when none. */
+ble_manager_location_source_t blm_core_location_source(void);
+
+/* ---- the standard services on NimBLE (ble_manager_gatt_gss.c) ----------------- */
+
+struct ble_gatt_svc_def; /* NimBLE; opaque here so the host build compiles */
+
+/** Write the enabled services (`cts`, `lns`) into @p svcs (room for @p cap)
+ *  and arm the 1 s notify tick. Returns how many. Once, at the table build. */
+int  blm_gss_add(struct ble_gatt_svc_def *svcs, int cap);
+/** The central wrote a CCCD (or a bond's was restored). */
+void blm_gss_on_subscribe(uint16_t attr_handle, bool notify);
+/** The link went down: nothing is subscribed any more. */
+void blm_gss_on_link_down(void);
 
 /* ---- GATT service table (ble_manager_gatt_svc.c, NimBLE only) ----------------- */
 

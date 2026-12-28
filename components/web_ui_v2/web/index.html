@@ -2111,7 +2111,7 @@ const LABELS={
   sc_only:"Secure connections only",conn_profile:"Connection profile",
   "ble_manager.address":"Bluetooth address",security_request:"Ask the phone to pair at connect",
   ble_ram_profile:"Memory profile",ble_max_act:"Controller activities",ble_acl_tx_bufs:"Static ACL TX buffers",
-  ble_scan_cache:"Scan duplicate cache",
+  ble_scan_cache:"Scan duplicate cache",cts:"Current Time service",lns:"Location service",
   /* can_manager (the obd_chip group has no UI at all: meatpi 2026-09-07) */
   "can_manager.baud":"Bit rate",silent:"Listen-only (silent) mode",
   /* j1939 (2026-10-03) */
@@ -2293,6 +2293,8 @@ const HELP={
   pairing_window_min:"How long a new phone can pair once pairing was opened. It opens when Bluetooth is switched on, after a new passkey, with Pair a new device, and with a short press of the button on WiCAN. The first phone that pairs closes it; a phone that is already paired connects at any time. 0 = pairing is always open, as before firmware 6.0.0-beta.18.",
   pairing_at_boot:"On: WiCAN opens pairing at the start after Bluetooth was switched on and after a new passkey (with a pairing window of 0: at every start). Off: pairing opens only when you ask for it.",
   "ble_manager.address":"Public is the device's fixed hardware address, as firmware 4.x advertised it: presence detection and apps that remember the address work. Private is a random address that changes at every reconnect and every 15 minutes; paired phones still find the device.",
+  cts:"Serves the device's clock (UTC) as the standard Bluetooth Current Time service, for a watch, a tracker or a head unit that sets its own clock from it. Paired devices only.",
+  lns:"Serves the GPS position WiCAN uses (a USB receiver, an ESPNetLink or the car's own, in the order of USB > Settings) as the standard Bluetooth Location and Navigation service, once a second: a tracker in the vehicle can use it as its position. Paired devices only; a device paired before this was switched on may have to forget WiCAN and pair again to see it.",
   security_request:"The device asks the phone to pair the moment it connects, as firmware 4.x did, so an app's first command already goes over a paired link. Switch off only for a Windows app that runs its own pairing dialog.",
   ip_mode:"Automatic (DHCP) works for almost every network.",
   sta_ip_mode:"Automatic (DHCP) works for almost every network.",

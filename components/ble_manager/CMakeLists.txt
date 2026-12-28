@@ -16,7 +16,8 @@ if(CONFIG_BT_ENABLED)
                  "ble_manager_diag.c"
                  "ble_manager_pairguard.c"
                  "ble_manager_pairing.c"
-                 "ble_manager_bonds.c")
+                 "ble_manager_bonds.c"
+                 "ble_manager_gss.c")
     if(CONFIG_BT_NIMBLE_ENABLED)
         # GAP/security/notify path, the host's task and bring-up + the
         # service table (stream channels
@@ -27,6 +28,7 @@ if(CONFIG_BT_ENABLED)
                              "ble_manager_gatt_tx.c"
                              "ble_manager_gatt_svc.c"
                              "ble_manager_gatt_adv.c"
+                             "ble_manager_gatt_gss.c"
                              "ble_manager_store_nvs.c")
     else()
         list(APPEND blm_srcs "ble_manager_gatt.c")

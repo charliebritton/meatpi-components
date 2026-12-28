@@ -207,6 +207,95 @@ dialect, which tolerates a drop. All writes carry `WRITE_ENC |
 WRITE_AUTHEN`; the device additionally refuses writes in software until
 the link is secured.
 
+### 3.3 Current Time `0x1805` and Location and Navigation `0x1819` (2026-12-28)
+
+Two **Bluetooth SIG services**, for a device that reads time or position
+the standard way and speaks no WiCAN protocol: a watch, a head unit, a
+GPS/APRS/LoRa tracker in the vehicle that wants a position when its own
+receiver has none. Each is behind its own setting (`cts`, `lns`, both
+default **false**, reboot to apply: section 7); switched off, the service
+is not in the table. They come **after** FFF0 (Current Time first), so no
+handle of 0x180A or FFF0 moves when one is switched on; a bonded phone
+still has to re-discover to see them (section 2, "GATT table growth").
+Like every characteristic here they need the **paired, encrypted and
+authenticated link** for the read AND the subscribe: a plain link
+discovers them and gets *Insufficient Authentication*, which makes the
+central pair (passkey, pairing window: section 2). A tracker that cannot
+show a passkey dialog pairs with the passkey configured in its firmware.
+
+| Service | Characteristic | UUID | Properties | Value |
+|---|---|---|---|---|
+| Current Time `0x1805` | **Current Time** | `0x2A2B` | read, notify | 10 bytes, below |
+| | Local Time Information | `0x2A0F` | read | `00 00`: time zone 0 (UTC), standard time. The device keeps UTC everywhere |
+| Location and Navigation `0x1819` | LN Feature | `0x2A6A` | read | `1D 00 10 00` (u32 `0x0010001D`): instantaneous speed, location, elevation, heading, position status |
+| | **Location and Speed** | `0x2A67` | notify | 2 to 17 bytes, below |
+
+No LN Control Point, no Navigation, no Position Quality: the service is a
+position feed, not a navigator.
+
+**Current Time** (GSS "Current Time"): `year u16 LE, month, day, hours,
+minutes, seconds, day of week (1 = Monday .. 7 = Sunday), fractions
+(1/256 s), adjust reason`, UTC (the Local Time Information says so). It
+is the system clock: the RTC restore, SNTP, a manual set or a USB GNSS
+receiver (rtc_manager). **While the clock was not set since the start**
+(it reads 1970 + uptime) the date and time fields are 0, the standard's
+"not known". A read answers adjust reason 0. Subscribed, the central is
+notified **when the clock is set** (a step of 1 s or more, or the clock
+becoming valid), with adjust reason `0x02` (external reference time
+update), at most once a second; a running clock is not notified. Writes
+are not supported (the time is the device's, not the central's).
+
+```
+read 2A2B at 2026-12-28 18:30:15.500 UTC (a Monday):
+EA 07 0C 1C 12 1E 0F 01 80 00
+year 2026, Dec, 28, 18:30:15, Monday, 128/256 s, reason 0
+
+notified after SNTP set the clock:   ... 02  (last byte: external reference)
+read before the clock was ever set:  00 00 00 00 00 00 00 00 00 00
+```
+
+**Location and Speed** (GSS "Location and Speed"), notified **once a
+second** while subscribed, from the fix `GET /api/gps` serves (the first
+live source of `usb_acm_cli.gps_sources`: a USB receiver, an ESPNetLink,
+the car's own). Fields in this order, each present when its flag says so:
+
+```
+off 0   u16 flags   bit0 speed, bit2 location, bit3 elevation, bit4 heading,
+                    bits 7-8 position status (0 none, 1 ok);
+                    every other bit 0: 2D speed, elevation from the
+                    positioning system, heading from movement
+        u16  instantaneous speed, 1/100 m/s          (flag bit0)
+        s32  latitude, 1e-7 degree                   (flag bit2)
+        s32  longitude, 1e-7 degree                  (flag bit2)
+        s24  elevation, 1/100 m above sea level      (flag bit3)
+        u16  heading, 1/100 degree, 0..35999         (flag bit4)
+```
+
+Total distance, rolling time and UTC time are never sent (the time is
+on Current Time), so a notification is at most 17 bytes and fits the 20
+of the default MTU: no MTU exchange is needed. **No fix** = the flags
+alone with position status 0 (`00 00`), still once a second, so a
+tracker can tell "no position" from "link gone". Heading is left out
+below 2 km/h (a course over ground means nothing standing still), and
+elevation when the source has none (the car's fix without altitude).
+
+```
+50 km/h, heading 270.5, 51.5007 N 0.1246 W, 12.34 m:
+9D 00 6D 05 18 62 B2 1E D0 FC EC FF D2 04 00 AA 69
+
+standing still, no altitude (speed 0, no heading):
+85 00 00 00 18 62 B2 1E D0 FC EC FF
+
+no fix:
+00 00
+```
+
+Python (bleak) to read them: `struct.unpack_from("<HBBBBBBBB", cur_time)`
+for 2A2B; for 2A67 walk the flags as above, e.g.
+`lat, lon = struct.unpack_from("<ii", v, 4 if flags & 1 else 2)`.
+The byte examples above are the host tests' vectors
+(`host_test/main/test_gss.c`).
+
 ## 4. The data pipe (FFF2 to device to FFF1)
 
 A transparent **byte stream**, no framing added by BLE. What sits on the
@@ -632,6 +721,9 @@ or 10..1000); the controller's BLE 5 feature set itself is never a knob
 (the host is built with it). A v4 device that had chosen a BLE 5 option
 migrates to `full`; every other device takes `lean`. `GET /api/ble` echoes
 `ram_profile` and, once the stack is up, the sizing applied (`ram`).
+Since descriptor v8 (2026-12-28) `cts` and `lns` (both false) put the
+Current Time and the Location and Navigation services in the table
+(section 3.3); an older stored object takes them off.
 `/api/settings/ble_http`: `enabled` (true), `cli`.
 `/api/settings/j2534_server`: `enabled` (false) gates the J2534 channel,
 `exclusive`, `allow_lan` (the TCP listener only; `allow_reflash` was removed
@@ -654,8 +746,9 @@ reconnects and frame reassembly.
 ## 9. Document ownership
 
 This file owns the GATT contract (services, characteristics, UUIDs,
-properties, security, MTU and chunking rules) and the stream-channel
-registry table in 3.2. A component that registers a channel or changes
+properties, security, MTU and chunking rules), the stream-channel
+registry table in 3.2 and the byte layouts of the standard services in
+3.3. A component that registers a channel or changes
 the bytes on one updates 3.2 and its own protocol document in the same
 commit (`MEATPI_COMPONENT_STANDARD.md` 6c). Characteristics are only ever
 appended within the FFF0 service so bonded clients' cached handles stay

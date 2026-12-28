@@ -297,6 +297,36 @@ void ble_manager_channel_capacity(size_t *used, size_t *cap);
  *  NULL. `/api/bridges` shows them on the bridge that uses the `ble` jack. */
 void ble_manager_pipe_drops(uint32_t *rx_drops, uint32_t *tx_drops);
 
+/* ---- the standard services (2026-12-28, BLE_API.md 3.3) ---------------------
+ * Two Bluetooth SIG services after FFF0, each behind its own setting
+ * (`cts`, `lns`, default off, reboot to apply): Current Time (0x1805) from
+ * the system clock, and Location and Navigation (0x1819) from a position
+ * the composition root provides. Every characteristic needs the paired,
+ * encrypted link like the rest of the table. */
+
+/** A position as the Location and Navigation service sends it. */
+typedef struct
+{
+    bool   valid;        /**< a live fix; false sends "no position"        */
+    double latitude;     /**< degrees, -90..90                             */
+    double longitude;    /**< degrees, -180..180                           */
+    bool   has_altitude;
+    double altitude_m;   /**< metres above sea level                       */
+    bool   has_speed;
+    double speed_kmph;   /**< ground speed                                 */
+    bool   has_heading;
+    double heading_deg;  /**< course over ground, 0..360                   */
+} ble_manager_location_t;
+
+/** Fills @p out with the live position; false when there is none. Called
+ *  once a second from the esp_timer task while a central is subscribed to
+ *  Location and Speed: non-blocking, no flash. */
+typedef bool (*ble_manager_location_source_t)(ble_manager_location_t *out);
+
+/** Where the Location and Navigation service takes its position (main
+ *  wires the fix GET /api/gps serves). NULL = no position. Any time. */
+void ble_manager_set_location_source(ble_manager_location_source_t source);
+
 /** GET /api/ble: link state + the channel registry with its counters
  *  (components/HTTP_API.md 6e15). Call before http_server_manager_start(). */
 esp_err_t ble_manager_register_http(void);

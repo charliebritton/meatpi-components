@@ -31,6 +31,9 @@
  *        does not see the new characteristics until it re-discovers).
  *        The pairs go in by UUID, not in the order their owners started:
  *        a channel that is switched on moves no channel with a lower one.
+ *        After FFF0 come the standard services that are switched on
+ *        (Current Time, Location and Navigation: ble_manager_gatt_gss.c,
+ *        2026-12-28), so they move no handle of the two services above.
  *        GAP, security, advertising and the notify path live in
  *        ble_manager_gatt_nimble.c.
  */
@@ -310,7 +313,9 @@ static const struct ble_gatt_chr_def DI_CHRS[] =
 static struct ble_gatt_chr_def
     s_fff0_chrs[FFF0_FIXED + 2 * BLE_MANAGER_CHANNEL_MAX + 1] EXT_RAM_BSS_ATTR;
 static ble_uuid16_t s_ch_uuid[BLE_MANAGER_CHANNEL_MAX][2] EXT_RAM_BSS_ATTR;
-static struct ble_gatt_svc_def s_gatt_svcs[3] EXT_RAM_BSS_ATTR;
+/* DIS, FFF0, up to BLM_GSS_MAX standard services, the terminator */
+#define BLM_GSS_MAX 2
+static struct ble_gatt_svc_def s_gatt_svcs[2 + BLM_GSS_MAX + 1] EXT_RAM_BSS_ATTR;
 
 /* UUID objects with STATIC storage: BLE_UUID16_DECLARE() points at a
    compound literal, which inside a function is a stack temporary - NimBLE
@@ -393,6 +398,8 @@ static void build_tables(void)
         .uuid = &UUID_FFF0.u,
         .characteristics = s_fff0_chrs,
     };
+    /* Current Time / Location and Navigation, when switched on */
+    (void)blm_gss_add(&s_gatt_svcs[2], BLM_GSS_MAX);
 }
 
 esp_err_t blm_svc_register(const char *dev_name)

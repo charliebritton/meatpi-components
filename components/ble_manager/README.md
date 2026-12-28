@@ -5,6 +5,35 @@
 > and J2534 ride on stream channels: `ble_http/BLE_HTTP_PROTOCOL.md`,
 > `j2534_server/J2534_WIRE_PROTOCOL.md` (2026-09-21).
 
+## Current Time and Location and Navigation (settings v8, 2026-12-28)
+
+Two Bluetooth SIG services after FFF0, each behind a setting (`cts`,
+`lns`, default off, reboot to apply), for a device that reads time or
+position the standard way: Current Time (0x1805: Current Time 0x2A2B
+read + notify, Local Time Information 0x2A0F) from the system clock, and
+Location and Navigation (0x1819: LN Feature 0x2A6A, Location and Speed
+0x2A67 notify) from a position the composition root provides with
+`ble_manager_set_location_source()` (main: the fix `GET /api/gps` serves).
+The byte layouts, the examples and what a central sees are BLE_API.md 3.3.
+
+- **Security as everywhere**: reads and subscribes need the paired,
+  encrypted, authenticated link (the FFF0 flags). The position is not
+  open to anyone in radio range.
+- **Placement**: the services follow FFF0 in the table
+  (`ble_manager_gatt_svc.c`), so no handle of 0x180A or FFF0 moves when
+  one is switched on or off. Each adds one CCCD per bond (MAX_CCCDS 27:
+  3 bonds x 8 notifying characteristics).
+- **Notify path**: one 1 s `esp_timer` (`ble_manager_gatt_gss.c`), armed
+  only when a service is on; it does nothing without a secured link and
+  a subscription. Location and Speed goes out every second (`00 00`
+  without a fix); the Current Time only when the clock was set (wall -
+  mono moved 1 s or more, or its validity changed, `DEV_STATUS_BIT_TIME_SYNCED`).
+  Notifications do not wait for buffers: a full controller loses that
+  second's, the next follows.
+- **Pure codec** `ble_manager_gss.c` (host-tested,
+  `host_test/main/test_gss.c`, 7 tests: the BLE_API vectors, a Sunday,
+  the unset clock, no fix, the clamps and wraps, when a set is notified).
+
 ## The pairing window (settings v7, 2026-12-05)
 
 The second half of item A7 (EN 18031). A fixed passkey can be found by
